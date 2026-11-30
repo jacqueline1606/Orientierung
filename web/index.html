@@ -591,8 +591,45 @@ async function downloadRegion(R,prog){
  prog(1,`Fertig: ${its.length} Ziele und ${keys.length-fail} Höhenkacheln gespeichert`+(fail?` (${fail} Kacheln fehlen – später „Aktualisieren“)`:''));
  return r;
 }
+const TOWER={communication:'Funkturm',observation:'Aussichtsturm',bell_tower:'Glockenturm',defensive:'Wehrturm',watchtower:'Wachturm',
+ cooling:'Kühlturm',lighting:'Lichtmast',minaret:'Minarett',clock:'Uhrturm',monitoring:'Messturm',radar:'Radarturm',siren:'Sirenenturm'};
+function typeLabel(it){
+ const t=it.t||{},tt=t['tower:type'];
+ switch(it.cat){
+  case 'ort':return t.place==='city'?'Stadt':t.place==='town'?'Kleinstadt':'Dorf';
+  case 'berg':return t.natural==='volcano'?'Vulkan':'Berg';
+  case 'kirche':
+   if(t.religion&&t.religion!=='christian')return {muslim:'Moschee',jewish:'Synagoge',buddhist:'Tempel'}[t.religion]||'Gotteshaus';
+   return t.building==='chapel'?'Kapelle':t.building==='cathedral'?'Dom':'Kirche';
+  case 'burg':
+   if(t.historic==='fort')return 'Festung';
+   if(t.ruins==='yes'||t.castle_type==='ruins')return 'Burgruine';
+   return {palace:'Schloss',stately:'Schloss',fortress:'Festung',manor:'Herrenhaus',castrum:'Römerkastell'}[t.castle_type]||'Burg';
+  case 'funk':return t.man_made==='mast'?'Funkmast':'Funkturm';
+  case 'turm':
+   if(t.man_made==='water_tower')return 'Wasserturm';
+   if(t.man_made==='chimney')return 'Schornstein';
+   if(t.historic==='city_gate')return 'Stadttor';
+   if(t.historic==='tower'&&!tt)return 'Historischer Turm';
+   return TOWER[tt]||'Turm';
+ }
+ return CATS[it.cat].s;
+}
+const ALTNAMES=['official_name','alt_name','loc_name','short_name','old_name'];
+function nameItems(list){
+ const orte=list.filter(it=>it.cat==='ort'&&it.named);
+ for(const it of list){
+  if(it.named||it.cat==='ort')continue;
+  it.unnamed=true;
+  const alt=ALTNAMES.map(k=>it.t&&it.t[k]).find(Boolean);
+  if(alt){it.name=alt;it.named=true;continue}
+  let best=null,bd=6000;for(const o of orte){const d=dist(o,it);if(d<bd){bd=d;best=o}}
+  const lab=it.cat==='wind'?it.name.replace(/ bei .*$/,''):typeLabel(it);
+  it.name=lab+(best?' bei '+best.name:'');
+ }
+}
 function useData(its,meta){
- items=its.map(o=>({...o}));lastLoad={lat:meta.lat,lon:meta.lon,rad:meta.rad};
+ items=its.map(o=>({...o}));nameItems(items);lastLoad={lat:meta.lat,lon:meta.lon,rad:meta.rad};
  for(const it of items){it.d=dist(pos,it);it.b=bearing(pos,it)}
  computePoiAngles();dirty=true;updateMapItems();
 }
@@ -779,8 +816,8 @@ function rowHTML(it,right){
  return `<li><button data-i="${items.indexOf(it)}" style="--c:${c.cl||c.c}"><svg class="ic"><use href="#i-${it.cat}"/></svg><span class="n">${esc(it.name)}</span><span class="s">${esc(subText(it))}</span><span class="r">${right}</span></button></li>`;
 }
 function subText(it){
- const t=it.t,p=[CATS[it.cat].s];
- if(it.cat==='ort'){p[0]=t.place==='city'?'Stadt':t.place==='town'?'Kleinstadt':'Dorf';if(t.population)p.push(Number(t.population).toLocaleString('de-DE')+' Einw.')}
+ const t=it.t,p=[typeLabel(it)];
+ if(it.cat==='ort'){if(t.population)p.push(Number(t.population).toLocaleString('de-DE')+' Einw.')}
  if(t.ele)p.push(Math.round(parseFloat(t.ele))+' m ü. NN');
  if(t.height)p.push(Math.round(parseFloat(t.height))+' m hoch');
  if(it.cat==='kirche'&&t.denomination)p.push({catholic:'kath.',roman_catholic:'kath.',protestant:'ev.',evangelical:'ev.',lutheran:'ev.-luth.'}[t.denomination]||'');
@@ -858,6 +895,12 @@ function openSheet(i){
  if(it.ang!=null){f.push(['Höhenwinkel',(it.ang>=0?'+':'')+nf.format(it.ang)+'° zur Augenhöhe']);
   f.push(['Sicht',it.vis?'frei – sollte zu sehen sein':'vom Gelände verdeckt'])}
  if(t.height)f.push(['Bauhöhe',Math.round(parseFloat(t.height))+' m']);
+ f.push(['Art',typeLabel(it)+(t['tower:construction']?' ('+({lattice:'Gittermast',freestanding:'freistehend',guyed_mast:'abgespannter Mast',guyed_tube:'abgespannt',concealed:'verkleidet',dish:'Antennenschüssel'}[t['tower:construction']]||t['tower:construction'])+')':'')]);
+ if(t.operator)f.push(['Betreiber',t.operator]);
+ if(t.start_date)f.push(['Baujahr',t.start_date]);
+ if(t.description)f.push(['Beschreibung',t.description]);
+ if(t.inscription)f.push(['Inschrift',t.inscription]);
+ if(it.unnamed)f.push(['Hinweis',it.named?'Name aus einem Nebeneintrag in OpenStreetMap':'In OpenStreetMap ohne eigenen Namen eingetragen']);
  if(t.population)f.push(['Einwohner',Number(t.population).toLocaleString('de-DE')]);
  if(it.n)f.push(['Anlagen',String(it.n)]);
  let links='';
