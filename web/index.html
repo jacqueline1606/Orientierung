@@ -146,6 +146,13 @@ footer a{color:inherit}
 .sheet[hidden]{display:none}
 .sheetCard{background:var(--card);width:min(560px,100%);border-radius:16px 16px 0 0;padding:18px 18px calc(18px + env(safe-area-inset-bottom));max-height:80vh;overflow:auto}
 .sheetCard h3{font:700 28px/1.1 "Barlow Condensed",sans-serif;margin:0 0 4px}
+.photo{margin:0 0 12px}
+.photo img{display:block;width:100%;height:min(46vw,240px);object-fit:cover;border-radius:12px;background:var(--line)}
+.photo figcaption{margin-top:6px;font-size:12px;line-height:1.4;color:var(--muted)}
+.photo figcaption a{color:inherit}
+.photo .ph{height:min(46vw,240px);border-radius:12px;background:var(--line);display:grid;place-content:center;justify-items:center;gap:8px;color:var(--muted);font-size:14px;text-align:center;padding:12px}
+.photo .ph a{color:inherit}
+.photo .near{display:inline-block;margin-bottom:2px;color:var(--ink);font-weight:600}
 .facts{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:12px 0;font-size:15px}
 .facts dt{color:var(--muted)}.facts dd{margin:0;font-variant-numeric:tabular-nums}
 .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
@@ -951,11 +958,82 @@ function openSheet(i){
  const wp=(t.wikipedia||'').match(/^([a-z-]+):(.+)$/);
  if(wp)links+=`<a href="https://${esc(wp[1])}.wikipedia.org/wiki/${encodeURIComponent(wp[2].replace(/ /g,'_'))}" target="_blank" rel="noopener">Wikipedia</a>`;
  if(/^https?:\/\//.test(t.website||''))links+=`<a href="${esc(t.website)}" target="_blank" rel="noopener">Website</a>`;
- card.innerHTML=`<h3>${esc(it.name)}</h3><div class="sub">${esc(subText(it))}</div>
+ card.innerHTML=`<figure class="photo" id="photoBox"><div class="ph"><span class="spin"></span>Suche Foto…</div></figure><h3>${esc(it.name)}</h3><div class="sub">${esc(subText(it))}</div>
  <dl class="facts">${f.map(([a,b])=>`<dt>${a}</dt><dd>${esc(b)}</dd>`).join('')}</dl>
  <div class="row">${links}</div>
  <div class="row"><button class="btn" id="calBtn" type="button">Ich schaue genau darauf – Kompass kalibrieren</button><button class="btn ghost" id="closeBtn" type="button">Schließen</button></div>`;
  sheet.hidden=false;$('#closeBtn').focus();
+ showPhoto(it);
+}
+
+/* ---------- Fotos (Wikimedia Commons, frei lizenziert) ---------- */
+const CAPI='https://commons.wikimedia.org/w/api.php?format=json&origin=*&';
+let photoCache={};try{photoCache=JSON.parse(localStorage.getItem('peilung:photos')||'{}')}catch(e){}
+function savePhotos(){try{const k=Object.keys(photoCache);if(k.length>400)for(const x of k.slice(0,k.length-400))delete photoCache[x];localStorage.setItem('peilung:photos',JSON.stringify(photoCache))}catch(e){}}
+const plain=h=>{try{return (new DOMParser().parseFromString(String(h||''),'text/html').body.textContent||'').replace(/\s+/g,' ').trim()}catch(e){return ''}};
+async function wjson(u){const ctl=new AbortController(),tm=setTimeout(()=>ctl.abort(),12000);try{const r=await fetch(u,{signal:ctl.signal});if(!r.ok)throw new Error('HTTP '+r.status);return await r.json()}finally{clearTimeout(tm)}}
+function toInfo(pg){
+ const ii=pg.imageinfo&&pg.imageinfo[0];if(!ii)return null;
+ const m=ii.extmetadata||{},url=ii.thumburl||ii.url;
+ if(!/^https:\/\/upload\.wikimedia\.org\//.test(url||''))return null;
+ return {title:pg.title,url,page:/^https:\/\//.test(ii.descriptionurl||'')?ii.descriptionurl:'https://commons.wikimedia.org/wiki/'+encodeURIComponent(pg.title),
+  mime:ii.mime,artist:plain(m.Artist&&m.Artist.value).slice(0,80),lic:plain(m.LicenseShortName&&m.LicenseShortName.value),
+  lat:pg.coordinates&&pg.coordinates[0]&&pg.coordinates[0].lat,lon:pg.coordinates&&pg.coordinates[0]&&pg.coordinates[0].lon};
+}
+async function commonsFile(file){
+ const j=await wjson(CAPI+'action=query&prop=imageinfo&iiprop=url|extmetadata|mime&iiurlwidth=800&titles='+encodeURIComponent('File:'+file.replace(/^(File|Datei):/i,'')));
+ const pg=Object.values((j.query&&j.query.pages)||{})[0];return pg?toInfo(pg):null;
+}
+async function exactFile(t){
+ if(t.wikidata&&/^Q\d+$/.test(t.wikidata)){
+  try{const j=await wjson('https://www.wikidata.org/w/api.php?action=wbgetclaims&format=json&origin=*&property=P18&entity='+t.wikidata);
+   const v=j.claims&&j.claims.P18&&j.claims.P18[0]&&j.claims.P18[0].mainsnak.datavalue;if(v&&v.value)return v.value}catch(e){}
+ }
+ const wp=(t.wikipedia||'').match(/^([a-z-]{2,12}):(.+)$/);
+ if(wp){
+  try{const j=await wjson(`https://${wp[1]}.wikipedia.org/w/api.php?action=query&format=json&origin=*&prop=pageimages&piprop=name&redirects=1&titles=`+encodeURIComponent(wp[2]));
+   const pg=Object.values((j.query&&j.query.pages)||{})[0];if(pg&&pg.pageimage)return pg.pageimage}catch(e){}
+ }
+ if(/^(File|Datei):/i.test(t.wikimedia_commons||''))return t.wikimedia_commons;
+ const im=(t.image||'').match(/commons\.wikimedia\.org\/wiki\/(?:File|Datei):([^?#]+)/i);
+ if(im)return decodeURIComponent(im[1]);
+ return null;
+}
+async function nearbyPhoto(it){
+ const R={berg:900,burg:450,ort:600,leuchtturm:400,funk:350,turm:300,kirche:250,wind:800}[it.cat]||300;
+ const j=await wjson(CAPI+`action=query&generator=geosearch&ggscoord=${it.lat.toFixed(5)}|${it.lon.toFixed(5)}&ggsradius=${R}&ggsnamespace=6&ggslimit=20&prop=imageinfo|coordinates&iiprop=url|extmetadata|mime&iiurlwidth=800`);
+ const words=it.named?it.name.toLowerCase().split(/[^a-zäöüß0-9]+/).filter(w=>w.length>3):[];
+ let best=null,bs=-1e9;
+ for(const pg of Object.values((j.query&&j.query.pages)||{})){
+  const inf=toInfo(pg);if(!inf||inf.mime!=='image/jpeg')continue;
+  const title=inf.title.toLowerCase(),hit=words.filter(w=>title.includes(w)).length;
+  const d=inf.lat!=null?dist(it,{lat:inf.lat,lon:inf.lon}):R;
+  const sc=hit*1000-d;if(sc>bs){bs=sc;best={...inf,match:hit>0}}
+ }
+ return best;
+}
+async function findPhoto(it){
+ const c=photoCache[it.id];
+ if(c&&(c.r||Date.now()-c.t<7*864e5))return c.r;
+ let r=null;
+ const f=await exactFile(it.t||{});
+ if(f){try{r=await commonsFile(f);if(r)r.exact=true}catch(e){}}
+ if(!r)r=await nearbyPhoto(it);
+ photoCache[it.id]={r,t:Date.now()};savePhotos();
+ return r;
+}
+async function showPhoto(it){
+ const box=$('#photoBox');if(!box)return;
+ const nearby=`https://commons.wikimedia.org/wiki/Special:Nearby#/coord/${it.lat.toFixed(5)},${it.lon.toFixed(5)}`;
+ const none=msg=>{if(cur===it&&!sheet.hidden)box.innerHTML=`<div class="ph">${msg}<a href="${nearby}" target="_blank" rel="noopener">Fotos in der Nähe auf Wikimedia Commons</a></div>`};
+ if(navigator.onLine===false&&!(photoCache[it.id]&&photoCache[it.id].r)){none('Fotos gibt es nur mit Internet.');return}
+ let r=null;
+ try{r=await findPhoto(it)}catch(e){if(cur===it)none('Foto konnte nicht geladen werden.');return}
+ if(cur!==it||sheet.hidden)return;
+ if(!r){none('Kein freies Foto zu diesem Ziel gefunden.');return}
+ const note=r.exact?'':`<span class="near">${r.match?'Foto aus der Nähe mit passendem Titel':'Foto aus der Nähe – zeigt vielleicht nicht genau dieses Ziel'}</span><br>`;
+ box.innerHTML=`<img src="${esc(r.url)}" alt="Foto: ${esc(it.name)}" referrerpolicy="no-referrer"><figcaption>${note}Foto: ${esc(r.artist||'unbekannt')}${r.lic?' · '+esc(r.lic):''} · <a href="${esc(r.page)}" target="_blank" rel="noopener">Wikimedia Commons</a></figcaption>`;
+ box.querySelector('img').addEventListener('error',()=>none(navigator.onLine===false?'Fotos gibt es nur mit Internet.':'Foto konnte nicht geladen werden.'));
 }
 let calib=false;
 function setCalib(on){calib=on;pano.classList.toggle('calib',on);$('#calBar').hidden=!on;$('#calTog').setAttribute('aria-pressed',on);showOff()}
