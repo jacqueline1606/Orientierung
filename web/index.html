@@ -133,6 +133,7 @@ h2{font:700 24px/1.1 "Barlow Condensed",sans-serif;margin:18px 0 2px}
 .list .r small{color:var(--muted);font-size:12px}
 .arrow{width:20px;height:20px;vertical-align:-4px;color:var(--sig);transition:transform .2s}
 .empty{color:var(--muted);padding:12px 0;font-size:15px}
+#mapStyle{width:100%;min-height:44px;padding:6px 10px;margin:0 0 8px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:16px}
 #map{height:min(60vh,380px);border-radius:12px;border:1px solid var(--line);background:#dfe6e0;z-index:0}
 .loadState{margin:0 12px;padding:10px 12px;border-radius:10px;background:var(--card);border:1px solid var(--line);font-size:15px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .loadState.err{border-color:var(--sig)}
@@ -211,7 +212,8 @@ footer a{color:inherit}
 <div class="loadState" id="storeState" role="alert" style="margin-top:6px"></div>
 
 <main class="grid">
- <section><h2>Karte</h2><p class="sub" id="mapNote">Dein Standort, die Ziele und dein Sichtkegel</p><div id="map"></div>
+ <section><h2>Karte</h2><p class="sub" id="mapNote">Dein Standort, die Ziele und dein Sichtkegel</p>
+  <select id="mapStyle" aria-label="Kartenart"></select><div id="map"></div>
   <p class="sub" id="calib"></p></section>
  <section><h2>In Blickrichtung</h2><p class="sub" id="viewSub">Noch keine Daten</p><ul class="list" id="viewList"></ul></section>
  <section><h2>Nächste Orte</h2><p class="sub">Entfernung Luftlinie, Pfeil zeigt die Richtung</p><ul class="list" id="placeList"></ul></section>
@@ -272,7 +274,7 @@ const TH=()=>THEMES[S.theme]||THEMES.wald;
 const DIRS=['N','NNO','NO','ONO','O','OSO','SO','SSO','S','SSW','SW','WSW','W','WNW','NW','NNW'];
 const ENDPOINTS=['https://overpass-api.de/api/interpreter','https://overpass.private.coffee/api/interpreter','https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
 
-let S={fov:60,rad:10,off:0,horizon:1,ridges:1,maxCam:12,ex:2,camLabels:0,theme:'wald',mode:'auto',cats:{ort:1,berg:1,burg:1,kirche:1,leuchtturm:1,funk:1,turm:1,wind:0}};
+let S={mapStyle:'osm',fov:60,rad:10,off:0,horizon:1,ridges:1,maxCam:12,ex:2,camLabels:0,theme:'wald',mode:'auto',cats:{ort:1,berg:1,burg:1,kirche:1,leuchtturm:1,funk:1,turm:1,wind:0}};
 try{const s=JSON.parse(localStorage.getItem('peilung:set')||'null');if(s)S={...S,...s,cats:{...S.cats,...(s.cats||{})}}}catch(e){}
 const save=()=>{try{localStorage.setItem('peilung:set',JSON.stringify(S))}catch(e){}};
 
@@ -835,6 +837,47 @@ function drawLists(h){
   :'<li class="empty">Noch keine Orte geladen.</li>';
 }
 let map=null,meM=null,coneL=null,poiLayer=null,coneH=null,centered=false;
+const YEAR=new Date().getFullYear();
+const BY_ATTR='Datenquelle: <a href="https://www.geodaten.bayern.de" target="_blank" rel="noopener">Bayerische Vermessungsverwaltung – www.geodaten.bayern.de</a> (CC BY 4.0)';
+const BY=l=>'https://wmtsod{s}.bayernwolke.de/wmts/'+l+'/smerc/{z}/{x}/{y}';
+const MAPS={
+ osm:{n:'OpenStreetMap – Standard',url:'https://tile.openstreetmap.org/{z}/{x}/{y}.png',max:19,attr:'© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap-Mitwirkende</a>'},
+ topo:{n:'OpenTopoMap – Wanderkarte mit Höhenlinien',url:'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',sub:'abc',max:17,
+  attr:'Kartendaten: © OpenStreetMap-Mitwirkende, SRTM | Darstellung: © <a href="https://opentopomap.org" target="_blank" rel="noopener">OpenTopoMap</a> (CC-BY-SA)'},
+ topplus:{n:'TopPlusOpen – amtliche Karte (Bund)',url:'https://sgx.geodatenzentrum.de/wmts_topplus_open/tile/1.0.0/web/default/WEBMERCATOR/{z}/{y}/{x}.png',max:18,
+  attr:'© BKG ('+YEAR+') <a href="https://www.govdata.de/dl-de/by-2-0" target="_blank" rel="noopener">dl-de/by-2-0</a>, <a href="https://sgx.geodatenzentrum.de/web_public/gdz/datenquellen/datenquellen_topplusopen.html" target="_blank" rel="noopener">Datenquellen</a>'},
+ by_web:{n:'BayernAtlas – Webkarte (nur Bayern)',url:BY('by_webkarte'),sub:'123456789',max:19,attr:BY_ATTR,by:1},
+ by_topo:{n:'BayernAtlas – Topographische Karte (nur Bayern)',url:BY('by_amtl_karte'),sub:'123456789',max:19,attr:BY_ATTR,by:1},
+ by_dop:{n:'BayernAtlas – Luftbild mit Beschriftung (nur Bayern)',url:BY('by_dop'),over:BY('by_label'),sub:'123456789',max:19,attr:BY_ATTR,by:1}
+};
+let baseL=null,overL=null;
+function mkTiles(url,M,z,cors){
+ const l=L.tileLayer(url,{maxZoom:19,maxNativeZoom:M.max,subdomains:M.sub||'abc',attribution:M.attr,zIndex:z,crossOrigin:cors?'':undefined});
+ if(cors){let ok=0,err=0;
+  l.on('tileload',()=>ok++);
+  // Server ohne CORS-Freigabe: ohne crossOrigin neu laden (dann ohne Offline-Zwischenspeicher)
+  l.on('tileerror',()=>{if(++err>=4&&!ok&&navigator.onLine!==false&&map&&map.hasLayer(l)){map.removeLayer(l);const n=mkTiles(url,M,z,false).addTo(map);if(l===baseL)baseL=n;else overL=n}});
+ }
+ return l;
+}
+function setMapStyle(k){
+ if(!map)return;
+ const M=MAPS[k]||MAPS.osm;
+ if(baseL)map.removeLayer(baseL);if(overL)map.removeLayer(overL);overL=null;
+ baseL=mkTiles(M.url,M,1,true).addTo(map);
+ if(M.over)overL=mkTiles(M.over,M,2,true).addTo(map);
+ mapNoteUpd();
+}
+function mapNoteUpd(){
+ const M=MAPS[S.mapStyle]||MAPS.osm,el=$('#mapNote');
+ if(M.by&&pos&&!(pos.lat>47.2&&pos.lat<50.6&&pos.lon>8.9&&pos.lon<13.9))el.textContent='Hinweis: Die BayernAtlas-Karten gibt es nur innerhalb Bayerns.';
+ else if(navigator.onLine===false)el.textContent='Offline: Karte nur für Bereiche, die du vorher angesehen hast.';
+ else el.textContent='Dein Standort, die Ziele und dein Sichtkegel';
+}
+$('#mapStyle').innerHTML=Object.entries(MAPS).map(([k,M])=>`<option value="${k}">${M.n}</option>`).join('');
+$('#mapStyle').value=MAPS[S.mapStyle]?S.mapStyle:'osm';
+$('#mapStyle').addEventListener('change',e=>{S.mapStyle=e.target.value;save();setMapStyle(S.mapStyle)});
+addEventListener('online',mapNoteUpd);addEventListener('offline',mapNoteUpd);
 let cdnTried=false;
 function initMap(){
  if(!window.L){
@@ -847,14 +890,14 @@ function initMap(){
   document.head.appendChild(sc);return;
  }
  map=L.map('map',{zoomControl:true}).setView([51.2,10.4],6);
- L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,crossOrigin:true,attribution:'© OpenStreetMap-Mitwirkende'}).addTo(map);
+ setMapStyle(S.mapStyle);
  coneL=L.polygon([[0,0]],{color:TH().sig,weight:1.5,fillColor:TH().sig,fillOpacity:.15,interactive:false}).addTo(map);
  poiLayer=L.layerGroup().addTo(map);
  meM=L.circleMarker([0,0],{radius:8,color:'#fff',weight:3,fillColor:TH().sig,fillOpacity:1,interactive:false});
 }
 function mapPos(){
  if(!map||!pos)return;
- if(!centered){meM.addTo(map);map.setView([pos.lat,pos.lon],12);centered=true}
+ if(!centered){meM.addTo(map);map.setView([pos.lat,pos.lon],12);centered=true;mapNoteUpd()}
  meM.setLatLng([pos.lat,pos.lon]);coneH=null;
 }
 function updateMapItems(){

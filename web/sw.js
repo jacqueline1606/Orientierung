@@ -1,6 +1,6 @@
 /* Peilung – Service Worker für den Offline-Start (nur Web-App/iPhone; die Android-App bringt alles selbst mit).
    Ziele und Höhendaten speichert die App selbst in IndexedDB, nicht hier. */
-const SHELL = 'peilung-shell-v1';
+const SHELL = 'peilung-shell-v2';
 const RUNTIME = 'peilung-runtime-v1';
 const MAPTILES = 'peilung-karte-v1';
 const MAX_MAPTILES = 2500;
@@ -43,7 +43,8 @@ async function cacheFirst(req, name, limit) {
   if (hit) return hit;
   try {
     const res = await fetch(req);
-    if (res.ok) {
+    // nur lesbare (CORS-)Antworten speichern – undurchsichtige würden den Speicher unverhältnismäßig belegen
+    if (res.ok && res.type !== 'opaque') {
       await c.put(req, res.clone()).catch(() => {});
       if (limit && Math.random() < 0.05) trim(c, limit);
     }
@@ -65,8 +66,8 @@ self.addEventListener('fetch', e => {
   if (u.origin === self.location.origin) {
     const isPage = req.mode === 'navigate' || u.pathname.endsWith('/') || u.pathname.endsWith('/index.html');
     e.respondWith(isPage ? networkFirst(req) : cacheFirst(req, SHELL));
-  } else if (u.hostname === 'tile.openstreetmap.org') {
-    // nur Kacheln, die tatsächlich angesehen wurden – kein Vorab-Download (OSM-Nutzungsregeln)
+  } else if (/^(tile\.openstreetmap\.org|[abc]\.tile\.opentopomap\.org|sgx\.geodatenzentrum\.de|wmtsod\d\.bayernwolke\.de)$/.test(u.hostname)) {
+    // Kartenkacheln: nur die tatsächlich angesehenen – kein Vorab-Download
     e.respondWith(cacheFirst(req, MAPTILES, MAX_MAPTILES));
   } else if (/(^|\.)(cdnjs\.cloudflare\.com|fonts\.googleapis\.com|fonts\.gstatic\.com)$/.test(u.hostname)) {
     e.respondWith(cacheFirst(req, RUNTIME));

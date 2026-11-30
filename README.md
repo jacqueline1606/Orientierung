@@ -32,6 +32,10 @@ Unter ⚙ Einstellungen → **Offline-Daten** eine Region (10–50 km) um den ak
 - Die Hintergrundkarte wird **nicht** vorab heruntergeladen (die Nutzungsregeln der OpenStreetMap-Kartenserver verbieten Massen-Downloads). Offline sind nur zuvor angesehene Kartenausschnitte verfügbar.
 - Leaflet und die Schriften werden beim Build von `tools/fetch_vendor.py` nach `web/vendor/` geladen.
 
+## Kartenquellen
+
+Über dem Kartenfenster wählbar: OpenStreetMap, OpenTopoMap (Höhenlinien), TopPlusOpen (BKG, dl-de/by-2-0) sowie BayernAtlas Webkarte, Topographische Karte und Luftbild (Bayerische Vermessungsverwaltung – www.geodaten.bayern.de, CC BY 4.0, nur innerhalb Bayerns). Die Quellenangaben stehen jeweils unten rechts in der Karte.
+
 ## Aufbau
 
 | Pfad | Inhalt |
