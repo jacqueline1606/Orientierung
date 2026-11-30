@@ -11,10 +11,9 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Peilung">
 <title>Peilung – Was liegt vor mir?</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
-<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<link rel="stylesheet" href="vendor/fonts.css">
+<link rel="stylesheet" href="vendor/leaflet.min.css">
+<script src="vendor/leaflet.min.js"></script>
 <style>
 /* VOICE: ruhiges Feldinstrument, klar ablesbar draußen
    IDEA: Peilkompass + Panorama-Tafel an einem Aussichtspunkt
@@ -51,6 +50,20 @@ button,select,input{font:inherit;color:inherit}
 .stepper button{width:44px;height:44px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:22px;cursor:pointer}
 .stepper input{width:64px;height:44px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);text-align:center;font-size:18px;font-variant-numeric:tabular-nums;-moz-appearance:textfield}
 .stepper input::-webkit-inner-spin-button,.stepper input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+.dl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+.dl select{min-height:44px;padding:6px 10px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:16px}
+.prog{margin-top:10px;font-size:14px;color:var(--muted)}
+.prog.err{color:var(--sig)}
+.bar{height:8px;border-radius:99px;background:var(--line);overflow:hidden;margin-bottom:6px}
+.bar i{display:block;height:100%;width:0;background:var(--green);transition:width .2s}
+.regs{list-style:none;margin:10px 0 0;padding:0}
+.regs li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.regs b{font-weight:600;overflow-wrap:anywhere}
+.regs small{grid-column:1;color:var(--muted);font-size:13px;line-height:1.35}
+.regs .acts{grid-row:1/3;grid-column:2;display:flex;gap:6px}
+.regs .acts button{min-height:40px;padding:4px 10px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);font-size:14px;cursor:pointer}
+.regs .acts button.warn{border-color:var(--sig);color:var(--sig)}
+.regs .here{color:var(--green);font-weight:600}
 .seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-top:8px}
 .seg button{flex:1;min-height:44px;border:0;background:var(--card);color:var(--ink);cursor:pointer;font-size:15px}
 .seg button+button{border-left:1px solid var(--line)}
@@ -195,6 +208,7 @@ footer a{color:inherit}
 <div class="chips" id="chips"></div>
 <div class="loadState" id="loadState" role="status"></div>
 <div class="loadState" id="demState" role="status" style="margin-top:6px"></div>
+<div class="loadState" id="storeState" role="alert" style="margin-top:6px"></div>
 
 <main class="grid">
  <section><h2>Karte</h2><p class="sub" id="mapNote">Dein Standort, die Ziele und dein Sichtkegel</p><div id="map"></div>
@@ -216,6 +230,14 @@ footer a{color:inherit}
  <label class="sw"><span>Beschriftung der Ziele<small>Im Panorama und im Kamerabild. Aus: nur Symbole – antippen zeigt die Infos</small></span><input type="checkbox" id="optCamLabels"></label>
  <div class="rg"><span>Ziele im Kamerabild<small>Es werden die wichtigsten angezeigt (große Orte, Berge, Burgen, nahe Ziele zuerst)</small></span>
   <div class="stepper"><button type="button" id="maxMinus" aria-label="weniger">−</button><input type="number" id="optMax" min="1" max="60" inputmode="numeric" aria-label="Anzahl Ziele im Kamerabild"><button type="button" id="maxPlus" aria-label="mehr">+</button></div></div>
+ <h4>Offline-Daten</h4>
+ <p class="sub" style="margin:4px 0 0">Speichert Ziele und Höhendaten einer Region auf dem Gerät. Dann funktionieren Panorama, Kamera, Horizont, GPS und Kompass ohne Internet. Die Hintergrundkarte bleibt nur für Bereiche verfügbar, die du vorher online angesehen hast.</p>
+ <div class="dl"><select id="dlRad" aria-label="Radius der Region"><option value="10">10 km</option><option value="20" selected>20 km</option><option value="30">30 km</option><option value="50">50 km</option></select>
+  <button class="btn" type="button" id="dlBtn">Region um meinen Standort speichern</button></div>
+ <div class="prog" id="dlProg" hidden><div class="bar"><i id="dlBar"></i></div><span id="dlTxt"></span></div>
+ <ul class="regs" id="regList"></ul>
+ <p class="sub" id="storeInfo" style="margin-top:8px"></p>
+ <button class="sbtn" type="button" id="dlClear">Alle Offline-Daten löschen</button>
  <h4>Farbschema</h4>
  <div class="swatches" id="swatches"></div>
  <h4>Hell oder dunkel</h4>
@@ -330,8 +352,8 @@ function setPos(p){
 
 /* ---------- Daten (OpenStreetMap via Overpass) ---------- */
 const farR=()=>Math.min(S.rad*2500,40000);
-function query(lat,lon){
- const r=S.rad*1000,r2=farR();
+const regionFar=R=>Math.min(R*1000+30000,80000);
+function query(lat,lon,r,r2){
  const bb=x=>{const dl=x/111320,dn=x/(111320*Math.cos(lat*D));
   return `(${(lat-dl).toFixed(4)},${(lon-dn).toFixed(4)},${(lat+dl).toFixed(4)},${(lon+dn).toFixed(4)})`};
  const a=bb(r),b=bb(r2);
@@ -408,44 +430,176 @@ function build(els){
  }
  return out;
 }
-async function loadData(){
- if(!pos||loading)return;
- const key='peilung:data';
- try{const c=JSON.parse(localStorage.getItem(key)||'null');
-  if(c&&c.rad===S.rad&&Date.now()-c.time<7*864e5&&dist(c,pos)<Math.max(1500,S.rad*250)){
-   useData(c.items,c);return}}catch(e){}
- loading=true;$('#viewSub').textContent='Lade Umgebung aus OpenStreetMap…';
- const q='data='+encodeURIComponent(query(pos.lat,pos.lon));let ok=false,err='';
+/* ---------- Offline-Speicher (IndexedDB) ---------- */
+const DB={p:null,
+ open(){
+  if(!this.p){
+   this.p=new Promise((res,rej)=>{
+    if(!window.indexedDB)return rej(new Error('IndexedDB nicht verfügbar'));
+    const r=indexedDB.open('peilung',1);
+    r.onupgradeneeded=()=>{const d=r.result;
+     if(!d.objectStoreNames.contains('regions'))d.createObjectStore('regions',{keyPath:'id'});
+     if(!d.objectStoreNames.contains('tiles'))d.createObjectStore('tiles',{keyPath:'k'})};
+    r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error||new Error('Datenbank nicht zu öffnen'));
+    r.onblocked=()=>rej(new Error('Datenbank blockiert'));
+   });
+   this.p.catch(()=>{this.p=null});
+  }
+  return this.p;
+ },
+ async run(st,mode,fn){
+  const d=await this.open();
+  return new Promise((res,rej)=>{
+   let t;try{t=d.transaction(st,mode)}catch(e){return rej(e)}
+   const q=fn(t.objectStore(st));
+   t.oncomplete=()=>res(q?q.result:undefined);
+   t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error||new Error('Speichern abgebrochen'));
+  });
+ },
+ get(st,k){return this.run(st,'readonly',s=>s.get(k))},
+ put(st,v){return this.run(st,'readwrite',s=>s.put(v))},
+ del(st,k){return this.run(st,'readwrite',s=>s.delete(k))},
+ all(st){return this.run(st,'readonly',s=>s.getAll())},
+ keys(st){return this.run(st,'readonly',s=>s.getAllKeys())},
+ clear(st){return this.run(st,'readwrite',s=>s.clear())}
+};
+let storeErrAt=0;
+function storeErr(e){
+ const m=e&&e.name==='QuotaExceededError'?'Speicher voll – lösche alte Regionen unter Einstellungen → Offline-Daten':(e&&(e.message||e.name))||'unbekannter Fehler';
+ console.warn('Speicherfehler',e);
+ setStat('storeState','Speicherfehler: '+esc(m),'err');
+ if(Date.now()-storeErrAt>8000){storeErrAt=Date.now();toast('Speicherfehler: '+m)}
+}
+async function allRegions(){try{return (await DB.all('regions'))||[]}catch(e){storeErr(e);return []}}
+async function saveRegion(r){try{await DB.put('regions',r);return true}catch(e){storeErr(e);return false}}
+async function askPersist(){try{if(navigator.storage&&navigator.storage.persist&&!(await navigator.storage.persisted()))await navigator.storage.persist()}catch(e){}}
+const fmtDate=t=>new Date(t).toLocaleDateString('de-DE',{day:'2-digit',month:'2-digit',year:'numeric'});
+const fmtBytes=b=>b<1048576?Math.round(b/1024)+' KB':nf.format(b/1048576)+' MB';
+const covers=(r,p,m)=>dist(r,p)+m<=r.rad*1000+1;
+const isFar=it=>{const t=it.t||{};return it.cat==='berg'||it.cat==='leuchtturm'||(it.cat==='burg'&&t.historic==='castle')||
+ (it.cat==='funk'&&t['tower:type']==='communication')||(it.cat==='ort'&&/^(city|town)$/.test(t.place||''))};
+const inRange=it=>it.d!=null&&it.d<=(isFar(it)?farR():S.rad*1000)*1.05;
+function townName(its,p){
+ const o=its.filter(it=>it.cat==='ort'&&it.named).sort((a,b)=>dist(p,a)-dist(p,b))[0];
+ return o?o.name:p.lat.toFixed(3)+', '+p.lon.toFixed(3);
+}
+let curRegion=null;
+
+async function fetchOverpass(lat,lon,r,r2,onStat){
+ const q='data='+encodeURIComponent(query(lat,lon,r,r2));let err='';
  for(let i=0;i<ENDPOINTS.length;i++){
   const host=new URL(ENDPOINTS[i]).host;
-  setLoad(`<span class="spin"></span>Lade Ziele aus OpenStreetMap… (Server ${i+1} von ${ENDPOINTS.length})`);
+  if(onStat)onStat(i+1,ENDPOINTS.length);
   try{
-   const ctl=new AbortController(),tm=setTimeout(()=>ctl.abort(),35000);
-   const r=await fetch(ENDPOINTS[i],{method:'POST',body:q,headers:{'Content-Type':'application/x-www-form-urlencoded'},signal:ctl.signal});
+   const ctl=new AbortController(),tm=setTimeout(()=>ctl.abort(),45000);
+   const res=await fetch(ENDPOINTS[i],{method:'POST',body:q,headers:{'Content-Type':'application/x-www-form-urlencoded'},signal:ctl.signal});
    clearTimeout(tm);
-   if(!r.ok)throw new Error('HTTP '+r.status+(r.status===429?' (zu viele Anfragen)':r.status===504?' (Server ausgelastet)':''));
-   const j=await r.json();
+   if(!res.ok)throw new Error('HTTP '+res.status+(res.status===429?' (zu viele Anfragen)':res.status===504?' (Server ausgelastet)':''));
+   const j=await res.json();
    if(j.remark&&!(j.elements||[]).length)throw new Error(String(j.remark).slice(0,120));
-   const its=build(j.elements||[]);
-   const meta={lat:pos.lat,lon:pos.lon,rad:S.rad,time:Date.now()};
-   try{localStorage.setItem(key,JSON.stringify({...meta,items:its}))}catch(e){}
-   useData(its,meta);ok=true;
-   setLoad(`${its.length} Ziele im Umkreis geladen`,'done');
-   break;
+   return build(j.elements||[]);
   }catch(e){err=host+': '+(e.name==='AbortError'?'Zeitüberschreitung':e.message||'Netzwerkfehler')}
  }
- loading=false;
- if(!ok){
-  setLoad(`Keine Daten geladen – ${esc(err)}. <button class="sbtn" type="button" id="retry">Erneut versuchen</button>`,'err');
-  $('#viewSub').textContent='Keine Daten geladen';
+ throw new Error(err||'keine Verbindung');
+}
+function useRegion(r,p){curRegion=r;useData(r.items,{lat:p.lat,lon:p.lon,rad:S.rad})}
+function usePartial(regs,p,why){
+ const ov=regs.filter(r=>dist(r,p)<r.rad*1000+S.rad*1000);
+ if(!ov.length){
+  setLoad(`${why} – für diesen Ort sind keine Daten gespeichert. Lade unter ⚙ Einstellungen → Offline-Daten eine Region herunter, solange du Internet hast. <button class="sbtn" type="button" id="retry">Erneut versuchen</button>`,'err');
+  $('#viewSub').textContent='Keine Daten geladen';return;
+ }
+ const seen=new Set(),its=[];
+ for(const r of ov)for(const it of r.items)if(!seen.has(it.id)){seen.add(it.id);its.push(it)}
+ curRegion=null;useData(its,{lat:p.lat,lon:p.lon,rad:S.rad});
+ setLoad(`${why} – zeige gespeicherte Daten aus ${esc(ov.map(r=>r.name).join(', '))}. Sie decken deinen Umkreis nur teilweise ab. <button class="sbtn" type="button" id="retry">Erneut versuchen</button>`);
+}
+async function loadData(force){
+ if(!pos||loading)return;
+ loading=true;const p={lat:pos.lat,lon:pos.lon},need=S.rad*1000;
+ try{
+  const regs=await allRegions();
+  const cov=regs.filter(r=>covers(r,p,need)).sort((a,b)=>(a.auto?1:0)-(b.auto?1:0)||b.time-a.time);
+  if(cov.length&&!force){
+   const r=cov[0];useRegion(r,p);
+   setLoad(`${r.items.length} Ziele aus gespeicherten Daten „${esc(r.name)}“ (Stand ${fmtDate(r.time)})`,'done');
+   if(navigator.onLine!==false&&Date.now()-r.time>7*864e5)refreshRegion(r,true);
+   return;
+  }
+  if(cov.length&&force){await refreshRegion(cov[0],false);return}
+  if(navigator.onLine===false){usePartial(regs,p,'Kein Internet');return}
+  $('#viewSub').textContent='Lade Umgebung aus OpenStreetMap…';
+  let its;
+  try{its=await fetchOverpass(p.lat,p.lon,need,farR(),(i,n)=>setLoad(`<span class="spin"></span>Lade Ziele aus OpenStreetMap… (Server ${i} von ${n})`))}
+  catch(e){
+   if(regs.some(r=>dist(r,p)<r.rad*1000+need))usePartial(regs,p,'Keine Verbindung');
+   else{setLoad(`Keine Daten geladen – ${esc(e.message)}. <button class="sbtn" type="button" id="retry">Erneut versuchen</button>`,'err');$('#viewSub').textContent='Keine Daten geladen'}
+   return;
+  }
+  const r={id:'auto-'+Date.now(),auto:true,lat:p.lat,lon:p.lon,rad:S.rad,far:farR(),time:Date.now(),items:its,name:townName(its,p)};
+  useRegion(r,p);setLoad(`${its.length} Ziele im Umkreis geladen und gespeichert`,'done');
+  if(await saveRegion(r)){askPersist();pruneAuto()}
+ }finally{loading=false}
+}
+async function refreshRegion(r,silent,onStat){
+ try{
+  if(!silent)setLoad(`<span class="spin"></span>Aktualisiere „${esc(r.name)}“…`);
+  const its=await fetchOverpass(r.lat,r.lon,r.rad*1000,r.far||regionFar(r.rad),onStat);
+  r.items=its;r.time=Date.now();
+  const ok=await saveRegion(r);
+  if(pos&&covers(r,pos,S.rad*1000)&&(!curRegion||curRegion.id===r.id))useRegion(r,pos);
+  if(!silent)setLoad(`„${esc(r.name)}“ aktualisiert: ${its.length} Ziele${ok?'':' (Speichern fehlgeschlagen)'}`,ok?'done':'err');
+  return ok;
+ }catch(e){
+  if(!silent)setLoad('Aktualisieren fehlgeschlagen – '+esc(e.message),'err');
+  return false;
  }
 }
+async function pruneAuto(){
+ try{
+  const regs=await allRegions(),auto=regs.filter(r=>r.auto).sort((a,b)=>b.time-a.time);
+  for(const r of auto.slice(6))await DB.del('regions',r.id);
+  if(auto.length>6)await gcTiles();
+ }catch(e){storeErr(e)}
+}
+async function gcTiles(){
+ const regs=await allRegions(),keep=new Set();
+ for(const r of regs)for(const k of demKeys(r,r.rad*1000))keep.add(k);
+ if(demPos)for(const k of demKeys(demPos,0))keep.add(k);
+ const ks=await DB.keys('tiles');
+ for(const k of ks)if(!keep.has(k))await DB.del('tiles',k);
+}
+async function downloadRegion(R,prog){
+ const p={lat:pos.lat,lon:pos.lon};
+ prog(0.01,'Lade Ziele aus OpenStreetMap…');
+ const its=await fetchOverpass(p.lat,p.lon,R*1000,regionFar(R),(i,n)=>prog(0.02,`Lade Ziele aus OpenStreetMap… (Server ${i} von ${n})`));
+ prog(0.1,its.length+' Ziele geladen, lade Höhendaten…');
+ const keys=demKeys(p,R*1000);
+ const have=new Set(await DB.keys('tiles'));
+ const todo=keys.filter(k=>!have.has(k));let done=0,fail=0,i=0;
+ await Promise.all(Array.from({length:6},async()=>{
+  while(i<todo.length){
+   const k=todo[i++],buf=await fetchTileBuf(k);
+   if(buf)await DB.put('tiles',{k,buf,t:Date.now()});else fail++;
+   done++;prog(0.1+0.88*done/todo.length,`Höhendaten: ${done} von ${todo.length} Kacheln`);
+  }
+ }));
+ const r={id:'reg-'+Date.now(),auto:false,lat:p.lat,lon:p.lon,rad:R,far:regionFar(R),time:Date.now(),items:its,name:'Umgebung '+townName(its,p),tiles:keys.length};
+ await DB.put('regions',r);
+ for(const o of await allRegions())if(o.auto&&dist(o,r)+o.rad*1000<=R*1000)await DB.del('regions',o.id);
+ await askPersist();
+ prog(1,`Fertig: ${its.length} Ziele und ${keys.length-fail} Höhenkacheln gespeichert`+(fail?` (${fail} Kacheln fehlen – später „Aktualisieren“)`:''));
+ return r;
+}
 function useData(its,meta){
- items=its;lastLoad={lat:meta.lat,lon:meta.lon,rad:meta.rad};
+ items=its.map(o=>({...o}));lastLoad={lat:meta.lat,lon:meta.lon,rad:meta.rad};
  for(const it of items){it.d=dist(pos,it);it.b=bearing(pos,it)}
- const lim=farR()*1.05;items=items.filter(it=>it.d<=lim);
  computePoiAngles();dirty=true;updateMapItems();
 }
+// Alte Zwischenspeicherung (localStorage) übernehmen
+(async()=>{try{const c=JSON.parse(localStorage.getItem('peilung:data')||'null');
+ if(c&&c.items&&c.items.length){await DB.put('regions',{id:'auto-'+c.time,auto:true,lat:c.lat,lon:c.lon,rad:c.rad,far:Math.min(c.rad*2500,40000),time:c.time,items:c.items,name:townName(c.items,c)})}
+ localStorage.removeItem('peilung:data')}catch(e){}})();
 
 /* ---------- Höhenmodell & Horizont (AWS Terrain Tiles, Terrarium) ---------- */
 const DEM_URLS=['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/','https://elevation-tiles-prod.s3.amazonaws.com/terrarium/'];
@@ -455,16 +609,33 @@ const DEFH={kirche:35,funk:60,turm:25,leuchtturm:30,burg:15,wind:140,ort:8,berg:
 const tiles=new Map();let sky=null,h0=0,demPos=null,demBusy=false;
 const tcan=document.createElement('canvas');tcan.width=tcan.height=256;const tctx=tcan.getContext('2d',{willReadFrequently:true});
 const mx=(lon,n)=>(lon+180)/360*n,my=(lat,n)=>(1-Math.log(Math.tan(lat*D)+1/Math.cos(lat*D))/Math.PI)/2*n;
+async function fetchTileBuf(k){
+ for(const base of DEM_URLS){try{const r=await fetch(base+k+'.png');if(!r.ok)throw 0;return await r.arrayBuffer()}catch(e){}}
+ return null;
+}
+async function decodeTile(k,buf){
+ try{
+  const bm=await createImageBitmap(new Blob([buf],{type:'image/png'}));tctx.clearRect(0,0,256,256);tctx.drawImage(bm,0,0);
+  const d=tctx.getImageData(0,0,256,256).data,a=new Float32Array(65536);
+  for(let i=0;i<65536;i++)a[i]=d[i*4]*256+d[i*4+1]+d[i*4+2]/256-32768;
+  tiles.set(k,a);return true;
+ }catch(e){return false}
+}
 async function getTile(z,x,y){
  const k=z+'/'+x+'/'+y;
- for(const base of DEM_URLS){
-  try{const r=await fetch(base+k+'.png');if(!r.ok)throw 0;
-   const bm=await createImageBitmap(await r.blob());tctx.clearRect(0,0,256,256);tctx.drawImage(bm,0,0);
-   const d=tctx.getImageData(0,0,256,256).data,a=new Float32Array(65536);
-   for(let i=0;i<65536;i++)a[i]=d[i*4]*256+d[i*4+1]+d[i*4+2]/256-32768;
-   tiles.set(k,a);return}catch(e){}
+ try{const rec=await DB.get('tiles',k);if(rec&&rec.buf&&await decodeTile(k,rec.buf))return}catch(e){storeErr(e)}
+ if(navigator.onLine!==false){
+  const buf=await fetchTileBuf(k);
+  if(buf&&await decodeTile(k,buf)){DB.put('tiles',{k,buf,t:Date.now()}).catch(storeErr);return}
  }
  tiles.set(k,null);
+}
+function demKeys(p,extra){
+ const out=[];
+ for(const L of LEVELS){const rr=L.r+extra,n=256*2**L.z,dl=rr/111320,dn=rr/(111320*Math.cos(p.lat*D));
+  for(let x=Math.floor(mx(p.lon-dn,n)/256);x<=Math.floor(mx(p.lon+dn,n)/256);x++)
+   for(let y=Math.floor(my(p.lat+dl,n)/256);y<=Math.floor(my(p.lat-dl,n)/256);y++)out.push(L.z+'/'+x+'/'+y)}
+ return out;
 }
 function gp(z,x,y){const t=tiles.get(z+'/'+(x>>8)+'/'+(y>>8));return t?t[(y&255)*256+(x&255)]:NaN}
 function elevZ(z,lat,lon){
@@ -509,15 +680,12 @@ function computePoiAngles(){
 async function loadDem(){
  if(demBusy||!pos)return;demBusy=true;const p={lat:pos.lat,lon:pos.lon};
  for(const [k,v] of tiles)if(v===null)tiles.delete(k);
- const jobs=[];
- for(const L of LEVELS){const n=256*2**L.z,dl=L.r/111320,dn=L.r/(111320*Math.cos(p.lat*D));
-  for(let x=Math.floor(mx(p.lon-dn,n)/256);x<=Math.floor(mx(p.lon+dn,n)/256);x++)
-   for(let y=Math.floor(my(p.lat+dl,n)/256);y<=Math.floor(my(p.lat-dl,n)/256);y++)jobs.push(L.z+'/'+x+'/'+y)}
+ const jobs=demKeys(p,0);
  const todo=jobs.filter(k=>!tiles.has(k));
  if(todo.length){setStat('demState',`<span class="spin"></span>Lade Höhendaten für das Bergpanorama… (${todo.length} Kacheln)`);
   let i=0;await Promise.all(Array.from({length:6},async()=>{while(i<todo.length){const [z,x,y]=todo[i++].split('/');await getTile(+z,+x,+y)}}));}
  if(!jobs.some(k=>tiles.get(k))){
-  setStat('demState','Höhendaten nicht erreichbar – Horizont ohne Berge. <button class="sbtn" type="button" id="retryDem">Erneut versuchen</button>','err');
+  setStat('demState',(navigator.onLine===false?'Kein Internet und keine gespeicherten Höhendaten für diesen Ort':'Höhendaten nicht erreichbar')+' – Horizont ohne Berge. <button class="sbtn" type="button" id="retryDem">Erneut versuchen</button>','err');
   demBusy=false;return}
  setStat('demState','<span class="spin"></span>Berechne Horizont…');
  await new Promise(r=>setTimeout(r,30));
@@ -527,7 +695,7 @@ async function loadDem(){
 
 /* ---------- Darstellung ---------- */
 const pano=$('#pano'),marks=$('#marks'),tape=$('#tape');
-const shown=()=>items.filter(it=>S.cats[it.cat]&&it.d!=null);
+const shown=()=>items.filter(it=>S.cats[it.cat]&&inRange(it));
 function inView(h){const f=S.fov/2;return shown().filter(it=>Math.abs(adiff(it.b,h))<=f)}
 const cv=$('#sky'),cx=cv.getContext('2d');
 function drawSky(h,W,H,hy,ppd,ppdV,cam){
@@ -625,15 +793,24 @@ function drawLists(h){
  $('#viewList').innerHTML=v.length?v.map(it=>{const r=adiff(it.b,h);
   return rowHTML(it,`<b>${fmtD(it.d)}</b><small>${Math.abs(r)<1.5?'genau voraus':Math.round(Math.abs(r))+'° '+(r<0?'links':'rechts')}</small>`)}).join('')
   :'<li class="empty">Nichts Markantes in dieser Richtung. Dreh dich oder vergrößere Sichtfeld/Umkreis.</li>';
- const pl=items.filter(it=>it.cat==='ort'&&it.d!=null).sort((a,b)=>a.d-b.d).slice(0,12);
+ const pl=items.filter(it=>it.cat==='ort'&&inRange(it)).sort((a,b)=>a.d-b.d).slice(0,12);
  $('#placeList').innerHTML=pl.length?pl.map(it=>rowHTML(it,`<b>${fmtD(it.d)}</b><small><svg class="arrow" viewBox="0 0 24 24" style="transform:rotate(${(adiff(it.b,h)).toFixed(0)}deg)"><path fill="currentColor" d="M12 2 19 20 12 16 5 20z"/></svg> ${dirName(it.b)} ${Math.round(it.b)}°</small>`)).join('')
   :'<li class="empty">Noch keine Orte geladen.</li>';
 }
 let map=null,meM=null,coneL=null,poiLayer=null,coneH=null,centered=false;
+let cdnTried=false;
 function initMap(){
- if(!window.L){$('#mapNote').textContent='Karte konnte nicht geladen werden (keine Internetverbindung?).';return}
+ if(!window.L){
+  if(cdnTried||navigator.onLine===false){$('#mapNote').textContent='Karte nicht verfügbar – die Kartenbibliothek ist noch nicht gespeichert. Einmal mit Internet öffnen.';return}
+  cdnTried=true;const base='https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/';
+  const l=document.createElement('link');l.rel='stylesheet';l.href=base+'leaflet.min.css';document.head.appendChild(l);
+  const sc=document.createElement('script');sc.src=base+'leaflet.min.js';
+  sc.onload=()=>{initMap();if(pos){centered=false;mapPos()}updateMapItems();applyTheme()};
+  sc.onerror=()=>{$('#mapNote').textContent='Karte konnte nicht geladen werden (keine Internetverbindung?).'};
+  document.head.appendChild(sc);return;
+ }
  map=L.map('map',{zoomControl:true}).setView([51.2,10.4],6);
- L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap-Mitwirkende'}).addTo(map);
+ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,crossOrigin:true,attribution:'© OpenStreetMap-Mitwirkende'}).addTo(map);
  coneL=L.polygon([[0,0]],{color:TH().sig,weight:1.5,fillColor:TH().sig,fillOpacity:.15,interactive:false}).addTo(map);
  poiLayer=L.layerGroup().addTo(map);
  meM=L.circleMarker([0,0],{radius:8,color:'#fff',weight:3,fillColor:TH().sig,fillOpacity:1,interactive:false});
@@ -757,7 +934,7 @@ function syncSettings(){
  $('#swatches').innerHTML=Object.entries(THEMES).map(([k,T])=>`<button type="button" class="swatch${S.theme===k?' on':''}" data-theme="${k}" aria-pressed="${S.theme===k}"><i style="background:linear-gradient(90deg,${T.sky[0]} 0 34%,${T.prim} 34% 67%,${T.sig} 67%)"></i>${T.n}</button>`).join('');
  document.querySelectorAll('#modeSeg button').forEach(b=>b.classList.toggle('on',b.dataset.mode===S.mode));
 }
-$('#gear').addEventListener('click',()=>{syncSettings();setSheet.hidden=false;$('#setClose').focus()});
+$('#gear').addEventListener('click',()=>{syncSettings();renderRegions();setSheet.hidden=false;$('#setClose').focus()});
 $('#setClose').addEventListener('click',()=>setSheet.hidden=true);
 function setMax(n){n=Math.round(+n);if(!isFinite(n))n=S.maxCam;S.maxCam=Math.max(1,Math.min(60,n));$('#optMax').value=S.maxCam;save();dirty=true}
 $('#maxMinus').addEventListener('click',()=>setMax(S.maxCam-1));
@@ -772,12 +949,71 @@ setSheet.addEventListener('click',e=>{
  $('#'+id).addEventListener('change',e=>{S[k]=e.target.checked?1:0;save();syncSettings();dirty=true}));
 $('#optEx').addEventListener('input',e=>{S.ex=+e.target.value;$('#exOut').textContent=nf.format(S.ex)+'×';save();dirty=true});
 
+/* ---------- Offline-Verwaltung ---------- */
+async function renderRegions(){
+ const list=$('#regList'),regs=(await allRegions()).sort((a,b)=>(a.auto?1:0)-(b.auto?1:0)||b.time-a.time);
+ list.innerHTML=regs.length?regs.map(r=>{
+  const here=pos&&covers(r,pos,S.rad*1000);
+  return `<li><b>${esc(r.name)}</b><small>${r.rad} km · ${r.items.length} Ziele · Stand ${fmtDate(r.time)} · ${r.auto?'automatisch beim Benutzen gespeichert':'heruntergeladen'}${here?' · <span class="here">deckt deinen Standort ab</span>':''}</small>
+  <span class="acts"><button type="button" data-upd="${esc(r.id)}">Aktualisieren</button><button type="button" data-del="${esc(r.id)}">Löschen</button></span></li>`}).join('')
+  :'<li><small>Noch keine Offline-Daten gespeichert.</small></li>';
+ let info='';
+ try{if(navigator.storage&&navigator.storage.estimate){const e=await navigator.storage.estimate();info=`Belegt: ${fmtBytes(e.usage||0)}`+(e.quota?` von ${fmtBytes(e.quota)} verfügbar`:'')}}catch(e){}
+ try{if(navigator.storage&&navigator.storage.persisted)info+=(info?' · ':'')+(await navigator.storage.persisted()?'Daten sind dauerhaft gespeichert':'Bei Platzmangel darf das System die Daten löschen')}catch(e){}
+ try{const n=(await DB.keys('tiles')).length;info+=(info?' · ':'')+n+' Höhenkacheln'}catch(e){storeErr(e)}
+ $('#storeInfo').textContent=info;
+}
+function prog(f,t,err){$('#dlProg').hidden=false;$('#dlProg').classList.toggle('err',!!err);$('#dlBar').style.width=Math.round(f*100)+'%';$('#dlTxt').textContent=t}
+let dlBusy=false;
+$('#dlBtn').addEventListener('click',async()=>{
+ if(dlBusy)return;
+ if(!pos){prog(0,'Noch kein Standort – erst „Standort & Kompass starten“.',true);return}
+ if(navigator.onLine===false){prog(0,'Kein Internet – zum Speichern einer Region wird eine Verbindung gebraucht.',true);return}
+ dlBusy=true;$('#dlBtn').disabled=true;
+ try{await downloadRegion(+$('#dlRad').value,prog);lastLoad=null;await loadData()}
+ catch(e){prog(0,'Fehlgeschlagen: '+(e&&e.name==='QuotaExceededError'?'Speicher voll':(e&&e.message)||'unbekannter Fehler'),true);if(e&&(e.name==='QuotaExceededError'||e.name==='UnknownError'||e.name==='InvalidStateError'))storeErr(e)}
+ dlBusy=false;$('#dlBtn').disabled=false;renderRegions();
+});
+let delArm=null,delTimer;
+$('#regList').addEventListener('click',async e=>{
+ const u=e.target.closest('[data-upd]'),d=e.target.closest('[data-del]');
+ if(u){
+  if(navigator.onLine===false){prog(0,'Kein Internet – Aktualisieren nicht möglich.',true);return}
+  const r=(await allRegions()).find(x=>x.id===u.dataset.upd);if(!r)return;
+  u.disabled=true;prog(0.05,`Aktualisiere „${r.name}“…`);
+  const ok=await refreshRegion(r,true,(i,n)=>prog(0.1,`Aktualisiere „${r.name}“… (Server ${i} von ${n})`));
+  let fail=0;
+  if(ok){const keys=demKeys(r,r.rad*1000),have=new Set(await DB.keys('tiles').catch(()=>[])),todo=keys.filter(k=>!have.has(k));let n=0;
+   for(const k of todo){const buf=await fetchTileBuf(k);if(buf){try{await DB.put('tiles',{k,buf,t:Date.now()})}catch(er){storeErr(er);break}}else fail++;n++;prog(0.3+0.7*n/todo.length,`Höhendaten ergänzen: ${n} von ${todo.length}`)}}
+  prog(ok?1:0,ok?`„${r.name}“ ist aktuell`+(fail?` (${fail} Höhenkacheln fehlen noch)`:''):'Aktualisieren fehlgeschlagen – Server nicht erreichbar.',!ok);
+  renderRegions();return;
+ }
+ if(d){
+  if(delArm!==d.dataset.del){delArm=d.dataset.del;d.textContent='Wirklich?';d.classList.add('warn');clearTimeout(delTimer);delTimer=setTimeout(()=>{delArm=null;renderRegions()},4000);return}
+  delArm=null;
+  try{await DB.del('regions',d.dataset.del);await gcTiles()}catch(er){storeErr(er)}
+  if(curRegion&&curRegion.id===d.dataset.del)curRegion=null;
+  prog(0,'Region gelöscht');renderRegions();
+ }
+});
+let clrArm=false;
+$('#dlClear').addEventListener('click',async e=>{
+ if(!clrArm){clrArm=true;e.target.textContent='Wirklich alles löschen?';setTimeout(()=>{clrArm=false;e.target.textContent='Alle Offline-Daten löschen'},4000);return}
+ clrArm=false;e.target.textContent='Alle Offline-Daten löschen';
+ try{await DB.clear('regions');await DB.clear('tiles');curRegion=null;prog(0,'Alle Offline-Daten gelöscht')}catch(er){storeErr(er)}
+ renderRegions();
+});
+
 /* ---------- Bedienung ---------- */
 const fov=$('#fov'),rad=$('#rad');
 fov.value=S.fov;$('#fovOut').textContent=S.fov+'°';rad.value=S.rad;
 fov.addEventListener('input',()=>{S.fov=+fov.value;$('#fovOut').textContent=S.fov+'°';save();drawCone();dirty=true});
 rad.addEventListener('change',()=>{S.rad=+rad.value;save();if(pos)loadData()});
-$('#reload').addEventListener('click',()=>{try{localStorage.removeItem('peilung:data')}catch(e){}lastLoad=null;if(pos)loadData();else toast('Noch kein Standort')});
+$('#reload').addEventListener('click',()=>{if(!pos){toast('Noch kein Standort');return}
+ if(navigator.onLine===false){toast('Kein Internet – zeige gespeicherte Daten');lastLoad=null;loadData();return}
+ lastLoad=null;loadData(true)});
+addEventListener('online',()=>{toast('Wieder online');if(pos){if(!items.length){lastLoad=null;loadData()}if(!sky||!demPos)loadDem()}});
+addEventListener('offline',()=>toast('Offline – die App nutzt gespeicherte Daten'));
 $('#chips').innerHTML=Object.entries(CATS).map(([k,c])=>`<button class="chip${S.cats[k]?' on':''}" data-cat="${k}" style="--c:${c.cl||c.c}" type="button" aria-pressed="${!!S.cats[k]}"><svg><use href="#i-${k}"/></svg>${c.n}</button>`).join('');
 $('#chips').addEventListener('click',e=>{const b=e.target.closest('.chip');if(!b)return;const k=b.dataset.cat;
  S.cats[k]=S.cats[k]?0:1;b.classList.toggle('on',!!S.cats[k]);b.setAttribute('aria-pressed',!!S.cats[k]);save();updateMapItems();dirty=true});
@@ -804,6 +1040,8 @@ $('#demo').addEventListener('click',()=>{
 });
 addEventListener('resize',()=>dirty=true);
 applyTheme();drawCalib();initMap();requestAnimationFrame(loop);
+if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost')&&location.hostname!=='appassets.androidplatform.net')
+ navigator.serviceWorker.register('sw.js').catch(e=>console.warn('Service Worker',e));
 }
 </script>
 </body>

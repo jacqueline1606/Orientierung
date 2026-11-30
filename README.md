@@ -22,6 +22,16 @@ Die App läuft auf dem iPhone als Web-App aus `web/`, veröffentlicht über GitH
 
 Bei jeder Änderung in `web/` wird die Seite automatisch neu veröffentlicht (Workflow „Web-App veröffentlichen“).
 
+## Offline nutzen
+
+Unter ⚙ Einstellungen → **Offline-Daten** eine Region (10–50 km) um den aktuellen Standort speichern, solange Internet da ist. Danach funktionieren Panorama, Kamera-Ansicht, Bergpanorama, GPS und Kompass ohne Verbindung.
+
+- Ziele (OpenStreetMap) und Höhendaten (AWS Terrain Tiles) liegen dauerhaft in IndexedDB – ohne Ablaufdatum. Ältere Daten (> 7 Tage) werden bei Internetverbindung im Hintergrund aktualisiert.
+- Beim normalen Benutzen werden die zuletzt geladenen Umgebungen (max. 6) automatisch mitgespeichert.
+- Die iPhone-Web-App startet offline über einen Service Worker (`web/sw.js`); die Android-App bringt alles selbst mit.
+- Die Hintergrundkarte wird **nicht** vorab heruntergeladen (die Nutzungsregeln der OpenStreetMap-Kartenserver verbieten Massen-Downloads). Offline sind nur zuvor angesehene Kartenausschnitte verfügbar.
+- Leaflet und die Schriften werden beim Build von `tools/fetch_vendor.py` nach `web/vendor/` geladen.
+
 ## Aufbau
 
 | Pfad | Inhalt |
